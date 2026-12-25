@@ -2,9 +2,11 @@ package com.zariep.pithmusic
 
 import android.Manifest
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
@@ -20,7 +22,7 @@ import com.zariep.pithlib.theme.PithIcon
 import kotlin.math.abs
 
 class MainActivity : PithActivity() {
-	private class Item(val title: String, val sub: String, val art: Track?, val track: Track?, val hay: String, val click: () -> Unit = {})
+	private class Item(val title: String, val sub: String, val art: Track?, val track: Track?, val hay: String, val playlist: String? = null, val click: () -> Unit = {})
 
 	private val allTabs = listOf("songs", "albums", "artists", "playlists")
 	private val tabName = mapOf("songs" to R.string.tab_songs, "albums" to R.string.tab_albums,
@@ -33,6 +35,7 @@ class MainActivity : PithActivity() {
 	private var query = ""
 	private var items = listOf<Item>()
 	private var loading = true
+	private var exportName: String? = null // playlist waiting for the save dialog
 	private val selected = HashSet<Long>() // track ids
 	private lateinit var selMenu: FloatingSelMenu
 
@@ -60,12 +63,13 @@ class MainActivity : PithActivity() {
 		tab = b?.getString("tab") ?: tabs[0]
 		if (tab !in tabs) tab = tabs[0]
 		fKind = b?.getString("fk"); fVal = b?.getString("fv") ?: ""
+		exportName = b?.getString("export")
 		buildUi()
 		handleIntent(intent)
 		ensurePerm()
 	}
 
-	override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); o.putString("tab", tab); o.putString("fk", fKind); o.putString("fv", fVal) }
+	override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); o.putString("tab", tab); o.putString("fk", fKind); o.putString("fv", fVal); o.putString("export", exportName) }
 	override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); handleIntent(i) }
 	override fun onStart() { super.onStart(); Player.listen(pl); pl() }
 	override fun onStop() { super.onStop(); Player.unlisten(pl) }
@@ -130,8 +134,10 @@ class MainActivity : PithActivity() {
 		adapter = RowAdapter(p, { items.size }) { r, i ->
 			val m = items[i]
 			val t = m.track
-			r.bind(m.title, m.sub, m.art, if (t != null) "more" else null, t != null && Player.current?.id == t.id, t != null && t.id in selected)
+			r.bind(m.title, m.sub, m.art, if (t != null || m.playlist != null) "more" else null, t != null && Player.current?.id == t.id, t != null && t.id in selected)
 			if (t != null) r.trailing.setOnClickListener { v -> Actions.trackMenu(this, v, t, items.mapNotNull { x -> x.track }, label()) }
+			val pln = m.playlist
+			if (pln != null) r.trailing.setOnClickListener { v -> playlistMenu(v, pln) }
 		}
 		list.adapter = adapter
 		list.setOnItemClickListener { _, _, pos, _ ->
@@ -222,13 +228,16 @@ class MainActivity : PithActivity() {
 
 	private fun mainMenu(anchor: android.view.View) {
 		val m = PopupMenu(this, anchor)
-		listOf(R.string.m_sort, R.string.m_search, R.string.m_reload, R.string.m_settings, R.string.m_help, R.string.m_about)
+		val onPlaylists = tab == "playlists" && (fKind == null || fKind == "playlist")
+		listOfNotNull(R.string.m_sort, R.string.m_search, R.string.m_reload, R.string.m_import_playlist.takeIf { onPlaylists },
+			R.string.m_settings, R.string.m_help, R.string.m_about)
 			.forEach { m.menu.add(0, it, 0, it) }
 		m.setOnMenuItemClickListener {
 			when (it.itemId) {
 				R.string.m_sort -> sortDialog()
 				R.string.m_search -> setSearch(true)
 				R.string.m_reload -> load()
+				R.string.m_import_playlist -> pickM3u()
 				R.string.m_settings -> startActivity(Intent(this, MusicSettings::class.java))
 				R.string.m_help -> dialog(R.string.m_help, getString(R.string.help_text))
 				R.string.m_about -> AboutDialog.show(this, R.string.about_text, R.string.about_license, SOURCE_URL, DONATE_URL)
@@ -240,6 +249,68 @@ class MainActivity : PithActivity() {
 
 	private fun dialog(title: Int, msg: String) =
 		AlertDialog.Builder(this).setTitle(title).setMessage(msg).setPositiveButton(android.R.string.ok, null).show()
+
+	// m3u import / export (SAF) //
+	private fun playlistMenu(anchor: View, name: String) {
+		val m = PopupMenu(this, anchor)
+		m.menu.add(0, R.string.m_export_m3u, 0, R.string.m_export_m3u)
+		m.setOnMenuItemClickListener { exportM3u(name); true }
+		m.show()
+	}
+
+	private fun pickM3u() = openPicker(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+		.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, M3u.OPEN_TYPES), REQ_IMPORT)
+
+	private fun exportM3u(name: String) {
+		exportName = name
+		openPicker(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+			.setType(M3u.MIME).putExtra(Intent.EXTRA_TITLE, M3u.fileName(name)), REQ_EXPORT)
+	}
+
+	private fun openPicker(i: Intent, request: Int) {
+		try { @Suppress("DEPRECATION") startActivityForResult(i, request) }
+		catch (e: ActivityNotFoundException) { toast(R.string.no_file_picker) }
+	}
+
+	@Deprecated("Deprecated in Java")
+	override fun onActivityResult(rc: Int, result: Int, data: Intent?) {
+		@Suppress("DEPRECATION") super.onActivityResult(rc, result, data)
+		val uri = data?.data
+		if (result != RESULT_OK || uri == null) return
+		when (rc) {
+			REQ_IMPORT -> importFrom(uri)
+			REQ_EXPORT -> exportTo(uri)
+		}
+	}
+
+	private fun importFrom(uri: Uri) {
+		val app = applicationContext
+		val fallback = getString(R.string.imported_playlist)
+		Library.background {
+			val r = try { M3u.read(app, uri, Library.tracks, fallback) } catch (e: Exception) { null }
+			runOnUiThread {
+				when {
+					r == null -> toast(R.string.import_failed)
+					r.ids.isEmpty() -> toast(R.string.import_no_match)
+					else -> {
+						val name = Playlists.create(prefs, r.name, r.ids)
+						toast(R.string.import_done, name, r.ids.size, r.total)
+						rebuild()
+					}
+				}
+			}
+		}
+	}
+
+	private fun exportTo(uri: Uri) {
+		val name = exportName ?: return
+		exportName = null
+		val app = applicationContext
+		Library.background {
+			val ok = try { M3u.write(app, uri, Playlists.tracks(prefs, name)); true } catch (e: Exception) { false }
+			runOnUiThread { toast(if (ok) R.string.export_done else R.string.export_failed) }
+		}
+	}
 
 	// swipe between tabs //
 	override fun dispatchTouchEvent(e: MotionEvent): Boolean {
@@ -367,15 +438,18 @@ class MainActivity : PithActivity() {
 				Item(a, getString(R.string.n_tracks, g.size), g[0], null, a) { setFilter("artist", a) }
 			}.sortedBy { key(it.title) }
 			tab == "playlists" -> Playlists.all(prefs).map { (n, ids) ->
-				Item(n, getString(R.string.n_tracks, ids.size), ids.firstNotNullOfOrNull { Library.byId(it) }, null, n) { setFilter("playlist", n) }
+				Item(n, getString(R.string.n_tracks, ids.size), ids.firstNotNullOfOrNull { Library.byId(it) }, null, n, playlist = n) { setFilter("playlist", n) }
 			}
 			else -> trackItems(sorted(lib))
 		}
 		val tokens = query.lowercase().split(" ").filter { it.isNotEmpty() }
-		items = if (tokens.isEmpty()) base else base.filter { m -> tokens.all { m.hay.lowercase().contains(it) } }
+		val shown = if (tokens.isEmpty()) base else base.filter { m -> tokens.all { m.hay.lowercase().contains(it) } }
+
+		items = if (fKind == null && tab == "playlists" && !loading) shown + Item(getString(R.string.import_m3u_entry),
+			getString(if (base.isEmpty()) R.string.empty_playlists else R.string.import_m3u_sub), null, null, "") { pickM3u() } else shown
 		filterBar.visibility = if (fKind != null) android.view.View.VISIBLE else android.view.View.GONE
 		filterBar.text = filterName()
-		empty.setText(when { loading -> R.string.loading; fKind == null && tab == "playlists" -> R.string.empty_playlists; else -> R.string.empty_library })
+		empty.setText(when { loading -> R.string.loading; else -> R.string.empty_library })
 		// never act on rows that are no longer listed
 		if (selected.retainAll(items.mapNotNull { it.track?.id }.toSet())) selectionChanged()
 		adapter.notifyDataSetChanged()
@@ -388,4 +462,6 @@ class MainActivity : PithActivity() {
 		fKind != null -> { clearSelection(); fKind = null; styleTabs(); rebuild(); true }
 		else -> false
 	}
+
+	private companion object { const val REQ_IMPORT = 0x6101; const val REQ_EXPORT = 0x6102 }
 }

@@ -101,7 +101,18 @@
 	<string name="s_ignore_numbers_sum">Skip leading digits and symbols, like “01 - ”</string>
 	<string name="s_disable_notif">Disable notifications</string>
 	<string name="s_disable_notif_sum">No media notification; playback stops when the app is closed</string>
-    <string name="sel_all">Select all</string>
-    <string name="sel_reverse">Invert selection</string>
-    <string name="cd_selection">%d selected, open actions</string>
+	<string name="sel_all">Select all</string>
+	<string name="sel_reverse">Invert selection</string>
+	<string name="cd_selection">%d selected, open actions</string>
+	<string name="m_import_playlist">Import playlist</string>
+	<string name="m_export_m3u">Export to M3U</string>
+	<string name="import_m3u_entry">Import M3U playlist</string>
+	<string name="import_m3u_sub">From an .m3u or .m3u8 file</string>
+	<string name="imported_playlist">Imported playlist</string>
+	<string name="import_done">Imported %1$s: %2$d of %3$d songs</string>
+	<string name="import_failed">Could not read the playlist file</string>
+	<string name="import_no_match">No songs from this file are in your library</string>
+	<string name="export_done">Playlist exported</string>
+	<string name="export_failed">Could not export the playlist</string>
+	<string name="no_file_picker">No file picker available</string>
 </resources>

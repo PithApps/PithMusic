@@ -49,6 +49,9 @@ object Library {
 		}
 	}
 
+	// queued behind any pending load, so [task] sees a loaded library
+	fun background(task: () -> Unit) = ex.execute(task)
+
 	fun remove(t: Track) { tracks = tracks.filter { it.id != t.id } }
 	fun byId(id: Long) = tracks.firstOrNull { it.id == id }
 }
@@ -72,6 +75,20 @@ object Playlists {
 		val m = all(p)
 		val l = m.getOrPut(name) { ArrayList() }
 		if (id !in l) l.add(id)
+		save(p, m)
+	}
+
+	fun create(p: SharedPreferences, name: String, ids: List<Long>): String {
+		val m = all(p)
+		var n = name
+		var i = 2
+		while (n in m) n = "$name (${i++})"
+		m[n] = ids.toMutableList()
+		save(p, m)
+		return n
+	}
+
+	private fun save(p: SharedPreferences, m: Map<String, List<Long>>) {
 		val o = JSONObject()
 		m.forEach { (k, v) -> o.put(k, JSONArray(v)) }
 		p.edit().putString(K, o.toString()).apply()
